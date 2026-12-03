@@ -161,6 +161,75 @@ enum DebugSnapshot {
         }
     }
 
+    /// `SPACESAVER_CLICKTEST=<result file>` (demo mode): clicks the middle of an unticked row checkbox
+    /// in AI Session Logs with real mouse events, writes whether it got ticked, and quits. Guards
+    /// against checkboxes that only react to clicks on their outline.
+    static func runClickTestIfRequested(model: AppModel) {
+        guard let out = ProcessInfo.processInfo.environment["SPACESAVER_CLICKTEST"], DemoMode.isOn else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard let window = mainWindow, let root = window.contentView else { NSApp.terminate(nil); return }
+            window.setContentSize(NSSize(width: 1200, height: 880))
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            model.section = .category(.aiSessions)
+            try? await Task.sleep(for: .seconds(1.5))
+
+            // Rows are sorted by size, so Codex (320 MB, unticked) is the third row. Find its checkbox
+            // in the row's own pixels: the first drawn pixel from the left at mid-height is the ring.
+            let target = "demo:codex-logs"
+            func find(_ view: NSView) -> NSTableView? {
+                if let t = view as? NSTableView { return t }
+                for sub in view.subviews { if let t = find(sub) { return t } }
+                return nil
+            }
+            var result = "before=\(model.selection.contains(target))"
+            if let table = find(root), table.numberOfRows > 2, let row = table.rowView(atRow: 2, makeIfNecessary: true),
+               let rep = row.bitmapImageRepForCachingDisplay(in: row.bounds) {
+                row.cacheDisplay(in: row.bounds, to: rep)
+                let scale = CGFloat(rep.pixelsWide) / row.bounds.width
+                let y = Int(row.bounds.midY * scale)
+                func luminance(_ x: Int) -> CGFloat {
+                    guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return 1 }
+                    return c.alphaComponent < 0.05 ? 1 : (c.redComponent + c.greenComponent + c.blueComponent) / 3
+                }
+                let background = luminance(1)
+                var left: Int?
+                for x in 1..<min(rep.pixelsWide, Int(80 * scale)) where abs(luminance(x) - background) > 0.12 { left = x; break }
+                if let left {
+                    let ringX = CGFloat(left) / scale + 0.75            // on the outline
+                    let centerX = CGFloat(left) / scale + 9.5            // middle of the 19 pt circle
+                    @MainActor func click(_ x: CGFloat) async {
+                        let point = row.convert(NSPoint(x: x, y: row.bounds.midY), to: nil)
+                        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                            if let e = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                                          timestamp: ProcessInfo.processInfo.systemUptime,
+                                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                          clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) {
+                                NSApp.postEvent(e, atStart: false)
+                            }
+                        }
+                        try? await Task.sleep(for: .seconds(0.8))
+                    }
+                    await click(centerX)
+                    result += " afterCenterClick=\(model.selection.contains(target))"
+                    model.selection.remove(target)
+                    await click(ringX)
+                    result += " afterOutlineClick=\(model.selection.contains(target))"
+                    model.selection.remove(target)
+                    await click(ringX - 3.5)                             // just outside the circle
+                    result += " afterNearbyClick=\(model.selection.contains(target))"
+                } else {
+                    result += " checkbox not found"
+                }
+            } else {
+                result += " row not found"
+            }
+            try? result.write(toFile: out, atomically: true, encoding: .utf8)
+            NSApp.terminate(nil)
+        }
+    }
+
     static var mainWindow: NSWindow? {
         NSApp.windows.first { $0.isVisible && $0.contentView != nil && $0.frame.width > 600 && $0.title != "SpaceSaver Island" }
     }

@@ -247,6 +247,12 @@ struct CategoryView: View {
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
+        // Space ticks or unticks the highlighted row.
+        .onKeyPress(.space) {
+            guard let id = focused, let item = items.first(where: { $0.id == id }), item.isSelectable else { return .ignored }
+            if model.selection.contains(id) { model.selection.remove(id) } else { model.selection.insert(id) }
+            return .handled
+        }
         // The table behind a List would otherwise widen to fit its longest row.
         .frame(minWidth: 0, maxWidth: .infinity)
     }
@@ -313,14 +319,20 @@ struct ItemRow: View {
     var body: some View {
         let selected = model.selection.contains(item.id)
         let findings = model.secretFindings[item.id]
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             Button {
                 if selected { model.selection.remove(item.id) } else { model.selection.insert(item.id) }
             } label: {
                 CheckCircle(isOn: selected, tint: item.risk == .caution ? .orange : .accentColor, disabled: !item.isSelectable)
+                    // A bigger target than the 19 pt circle; the row's spacing and leading padding
+                    // are 4 pt smaller to keep the layout where it was.
+                    .padding(4)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(!item.isSelectable)
+            .help(selected ? "Deselect" : "Select")
+            .accessibilityLabel(selected ? "Deselect \(item.title)" : "Select \(item.title)")
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(item.title).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
@@ -349,7 +361,8 @@ struct ItemRow: View {
             .frame(minWidth: 80, alignment: .trailing)
         }
         .padding(.vertical, 5)
-        .padding(.horizontal, 6)
+        .padding(.leading, 2)
+        .padding(.trailing, 6)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
             .fill(selected ? Color.accentColor.opacity(0.07) : Color.primary.opacity(hovering ? 0.04 : 0)))
         .opacity(item.isSelectable ? 1 : 0.6)

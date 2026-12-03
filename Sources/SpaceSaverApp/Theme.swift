@@ -349,6 +349,9 @@ struct CheckCircle: View {
                 .opacity(isOn ? 1 : 0)
         }
         .frame(width: 19, height: 19)
+        // An unticked box is a ring with a transparent middle, and SwiftUI doesn't hit-test
+        // transparent pixels: without this only the 1.5 pt outline took clicks.
+        .contentShape(Circle())
         .animation(.spring(response: 0.3, dampingFraction: 0.55), value: isOn)
     }
 }

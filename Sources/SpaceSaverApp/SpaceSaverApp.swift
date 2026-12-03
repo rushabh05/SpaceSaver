@@ -17,6 +17,7 @@ struct SpaceSaverApp: App {
                     model.start()
                     DebugSnapshot.runIfRequested(model: model)
                     DebugSnapshot.runTourIfRequested(model: model)
+                    DebugSnapshot.runClickTestIfRequested(model: model)
                 }
         }
         .windowToolbarStyle(.unified(showsTitle: false))
