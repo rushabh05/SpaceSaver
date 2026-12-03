@@ -154,6 +154,10 @@ public enum CleanupCategory: String, Codable, CaseIterable, Sendable, Identifiab
         }
     }
 
+    /// Whether items may be cleaned without the user seeing the list first (one-click Quick Clean,
+    /// scheduled cleaning). Agent worktrees are someone's working copy, so they always get a look.
+    public var cleansWithoutReview: Bool { self != .agentWorktrees }
+
     /// Categories produced by the "Scan" pass (large files and duplicates need their own scans).
     public static let reclaimScanCategories: [CleanupCategory] = [
         .projectArtifacts, .xcode, .docker, .packageCaches, .ideCaches, .aiModels, .aiSessions, .agentWorktrees,

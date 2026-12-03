@@ -2,10 +2,11 @@ import Foundation
 
 /// Git worktrees that Claude Code creates in `<repo>/.claude/worktrees/<name>`.
 ///
-/// A worktree shares its repository's history, so removing the folder never loses commits or
-/// branches; only uncommitted changes inside it would be lost. Those are checked with
-/// `git status` and such worktrees are marked Caution. Worktrees touched in the last day are
-/// treated as in use.
+/// A worktree shares its repository's history, so removing the folder doesn't lose commits on a
+/// branch. What it can lose is marked Caution and never preselected: uncommitted changes, files
+/// git ignores that aren't rebuildable output (`.env`, a local database), and commits on a
+/// detached HEAD that no branch or tag contains. Worktrees touched in the last day are treated as
+/// in use. They're also left out of one-click Quick Clean and scheduled cleaning.
 public struct WorktreeAnalyzer: Sendable {
     public var env: ScanEnvironment
     public var inUseHours: Double = 24
@@ -115,12 +116,64 @@ public struct WorktreeAnalyzer: Sendable {
         return line.hasPrefix("ref: refs/heads/") ? String(line.dropFirst("ref: refs/heads/".count)) : nil
     }
 
-    /// Number of uncommitted changes, or nil if git couldn't tell.
-    static func uncommittedChanges(_ worktree: String, git: String?) -> Int? {
+    /// What `git status` reports for a worktree.
+    struct Status: Equatable {
+        /// Uncommitted changes, untracked files included.
+        var changes: Int
+        /// Git-ignored files and folders that aren't rebuildable output or editor clutter, such as
+        /// `.env` or a local database. They aren't in the repository, so removing the folder loses them.
+        var localFiles: [String]
+    }
+
+    /// nil if git couldn't tell.
+    static func status(_ worktree: String, git: String?) -> Status? {
         guard let git else { return nil }
-        let result = Shell.run(git, ["-C", worktree, "status", "--porcelain", "--untracked-files=normal"], timeout: 30)
+        // -z: NUL-separated and unquoted. --ignored=traditional lists a wholly ignored folder once ("node_modules/").
+        let result = Shell.run(git, ["-C", worktree, "status", "--porcelain", "-z", "--untracked-files=normal",
+                                     "--ignored=traditional"], timeout: 30)
         guard result.ok else { return nil }
-        return result.stdout.split(separator: "\n").filter { !$0.isEmpty }.count
+        var status = Status(changes: 0, localFiles: [])
+        var entries = result.stdout.split(separator: "\0", omittingEmptySubsequences: true).makeIterator()
+        while let entry = entries.next() {
+            guard entry.count > 3 else { continue }
+            let code = entry.prefix(2)
+            let path = String(entry.dropFirst(3))
+            if code == "!!" {
+                if !isRebuildable(path) { status.localFiles.append(path) }
+            } else {
+                status.changes += 1
+                if code.contains("R") || code.contains("C") { _ = entries.next() } // the rename's original path
+            }
+        }
+        return status
+    }
+
+    /// Ignored entries that come back by themselves: dependencies, build output, caches, editor state.
+    static func isRebuildable(_ path: String) -> Bool {
+        let name = Paths.name(path.hasSuffix("/") ? String(path.dropLast()) : path).lowercased()
+        let names: Set<String> = [
+            "node_modules", ".build", "build", "dist", "target", "out", "bin", "obj", "_build", "deps", "vendor",
+            ".next", ".nuxt", ".svelte-kit", ".angular", ".turbo", ".parcel-cache", ".cache", ".expo", ".docusaurus",
+            "storybook-static", "coverage", ".nyc_output", ".venv", "venv", "__pycache__", ".pytest_cache",
+            ".mypy_cache", ".ruff_cache", ".tox", ".eggs", ".gradle", ".dart_tool", ".swiftpm", "deriveddata", "pods",
+            "xcuserdata", ".terraform", ".stack-work", "elm-stuff", ".idea", ".vscode", ".fleet", ".ds_store",
+            "generated", "__generated__", "next-env.d.ts", "test-results", "playwright-report", ".eslintcache",
+            ".vercel", ".wrangler", ".serverless", ".pnpm-store",
+            // Claude Code's per-checkout local settings.
+            ".claude",
+        ]
+        let suffixes = [".pyc", ".pyo", ".log", ".tmp", ".swp", ".swo", ".o", ".class", ".egg-info", ".tsbuildinfo"]
+        return names.contains(name) || name.hasPrefix(".next") || suffixes.contains { name.hasSuffix($0) }
+    }
+
+    /// Whether the worktree's checked-out commit is on a branch or tag. Only asked for a detached HEAD,
+    /// where it's the one case in which removing the worktree can lose commits.
+    static func headIsOnABranch(_ worktree: String, git: String?) -> Bool {
+        guard let git else { return true }
+        let result = Shell.run(git, ["-C", worktree, "for-each-ref", "--contains", "HEAD", "--count=1",
+                                     "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes"], timeout: 30)
+        // If git can't tell, assume the worst.
+        return result.ok && !result.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func item(for tree: Worktree, size: DirectorySize, git: String?) -> CleanupItem? {
@@ -132,7 +185,8 @@ public struct WorktreeAnalyzer: Sendable {
         let risk: RiskLevel
         var explanation = "A git worktree that Claude Code created for a task in \(repoName). It's a second checkout of the repository; its commits and branch live in the repository itself, so removing the folder doesn't lose them."
 
-        if let branch = Self.branch(gitDir: tree.gitDir) { tags.append(branch) }
+        let branch = Self.branch(gitDir: tree.gitDir)
+        if let branch { tags.append(branch) }
 
         if age < inUseHours * 3600 {
             blocked = "Changed in the last day, so an agent may still be using it"
@@ -142,10 +196,27 @@ public struct WorktreeAnalyzer: Sendable {
             tags.append("Repository moved")
             explanation += " Its repository has moved or been deleted, so git no longer tracks this worktree."
             risk = .review
-        } else if let changes = Self.uncommittedChanges(tree.path, git: git) {
-            if changes > 0 {
-                tags.append("\(changes) uncommitted change\(changes == 1 ? "" : "s")")
+        } else if let status = Self.status(tree.path, git: git) {
+            // Anything that removing the folder would lose makes it Caution, never preselected.
+            var atRisk = false
+            if status.changes > 0 {
+                tags.append("\(status.changes) uncommitted change\(status.changes == 1 ? "" : "s")")
                 explanation += " It has uncommitted changes, which would be lost. Commit or copy them first."
+                atRisk = true
+            }
+            if !status.localFiles.isEmpty {
+                let names = status.localFiles.prefix(3).map { Paths.name($0.hasSuffix("/") ? String($0.dropLast()) : $0) }
+                let more = status.localFiles.count > 3 ? " and \(status.localFiles.count - 3) more" : ""
+                tags.append("Ignored files: " + names.joined(separator: ", ") + more)
+                explanation += " It holds files git ignores (\(names.joined(separator: ", "))\(more)). They aren't in the repository, so removing the folder loses them. Copy anything you need first."
+                atRisk = true
+            }
+            if branch == nil, tree.gitDir != nil, !Self.headIsOnABranch(tree.path, git: git) {
+                tags.append("Commits not on any branch")
+                explanation += " Its checked-out commit isn't on any branch or tag, so removing the worktree can lose that work. Run `git branch <name>` inside it first."
+                atRisk = true
+            }
+            if atRisk {
                 risk = .caution
             } else {
                 tags.append("No uncommitted changes")

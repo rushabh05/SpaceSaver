@@ -191,7 +191,7 @@ final class AppModel {
     }
 
     var quickCleanItems: [CleanupItem] {
-        recommendedItems.filter { $0.method.isUndoable && $0.risk == .safe }
+        recommendedItems.filter { $0.method.isUndoable && $0.risk == .safe && $0.category.cleansWithoutReview }
     }
 
     func peek(_ symbol: String, _ tint: Color, _ title: String, _ subtitle: String) {

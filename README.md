@@ -69,11 +69,14 @@ disk (via firmlinks, without double counting), or any folder.
   manifest) before going to the Trash. Files touched in the last 24 hours and Claude Code
   `memory/` are never included.
 
-- **Agent Worktrees:** the git worktrees Claude Code creates in `<repo>/.claude/worktrees`. Removing
-  one never loses commits or branches (they live in the repository), so SpaceSaver checks each
-  with `git status`: clean and older than a week is Safe, uncommitted changes are Caution with
-  the count shown, worktrees whose repository moved are flagged, and anything touched in the last
-  day is treated as in use.
+- **Agent Worktrees:** the git worktrees Claude Code creates in `<repo>/.claude/worktrees`. Commits
+  on a branch live in the repository, so removing the folder keeps them. SpaceSaver checks each
+  worktree with git for what it would lose, and any of these makes it Caution, never preselected:
+  uncommitted changes, git-ignored files that aren't rebuildable output (a `.env`, a local
+  database; `node_modules` and build folders don't count), and a detached HEAD whose commits no
+  branch or tag contains. Otherwise, older than a week is Safe. Worktrees whose repository moved
+  are flagged, anything touched in the last day is treated as in use, and worktrees are never part
+  of one-click Quick Clean or scheduled cleaning.
 
 **Cleanup categories:** app, browser and chat caches (skipped while the app runs), logs,
 crash reports, iOS backups and firmware, leftover macOS installers, old Downloads (flags

@@ -214,7 +214,7 @@ struct ScheduleSettingsView: View {
                 Toggle("Skip when on battery or Low Power Mode", isOn: $model.settings.schedule.skipOnBattery)
             }
             Section("What") {
-                ForEach(CleanupCategory.reclaimScanCategories.filter { $0 != .trash && $0 != .custom }) { category in
+                ForEach(CleanupCategory.reclaimScanCategories.filter { $0 != .trash && $0 != .custom && $0.cleansWithoutReview }) { category in
                     Toggle(isOn: Binding(
                         get: { model.settings.schedule.categories.contains(category) },
                         set: { on in

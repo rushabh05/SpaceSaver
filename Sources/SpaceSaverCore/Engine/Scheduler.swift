@@ -84,7 +84,8 @@ public struct AutoCleaner {
         env.settings.activeAppGuard = true // never optional for unattended runs
         let summary = ReclaimScanner(env: env).run(categories: Set(schedule.categories))
         LastScanStore.save(summary, paths: paths)
-        let picks = summary.items.filter { $0.recommended && $0.isSelectable && $0.risk == .safe && $0.method.isUndoable }
+        let picks = summary.items.filter { $0.recommended && $0.isSelectable && $0.risk == .safe && $0.method.isUndoable
+                                           && $0.category.cleansWithoutReview }
         let engine = CleanupEngine(safety: SafetyGuard(excluded: settings.excludedPaths), log: ActivityLog(paths: paths),
                                    paths: paths)
         let report = engine.clean(picks, source: "schedule")
